@@ -6,6 +6,7 @@ enum Position: String, CaseIterable {
   case topLeft, topMiddle, topRight
   case middleLeft, center, middleRight
   case bottomLeft, bottomMiddle, bottomRight
+  case belowNotch
 
   var label: String {
     switch self {
@@ -18,11 +19,12 @@ enum Position: String, CaseIterable {
     case .bottomLeft: "왼쪽 아래"
     case .bottomMiddle: "가운데 아래"
     case .bottomRight: "오른쪽 아래"
+    case .belowNotch: "맥북 노치 바로 아래"
     }
   }
 
-  var column: Int { (Position.allCases.firstIndex(of: self) ?? 0) % 3 }
-  var row: Int { (Position.allCases.firstIndex(of: self) ?? 0) / 3 }
+  var column: Int { self == .belowNotch ? 1 : (Position.allCases.firstIndex(of: self) ?? 0) % 3 }
+  var row: Int { self == .belowNotch ? 0 : (Position.allCases.firstIndex(of: self) ?? 0) / 3 }
 }
 
 private enum K {
@@ -33,6 +35,7 @@ private enum K {
   static let widgetPrefix = "widget-local:"
   static let maxNodes = 10_000
   static let dockGap: CGFloat = 6
+  static let notchGap: CGFloat = 6
   static let bannerRightPadding: CGFloat = 16
   static let bannerSubroles: Set<String> = [
     "AXNotificationCenterBanner", "AXNotificationCenterAlert",
@@ -290,6 +293,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     return NSScreen.screens.first { $0.frame.contains(p) }
   }
 
+  private var notchScreen: NSScreen? {
+    NSScreen.screens.first { $0.safeAreaInsets.top > 0 }
+  }
+
   private var dockScreen: NSScreen? {
     NSScreen.screens.first { $0.visibleFrame.minY > $0.frame.minY }
   }
@@ -297,7 +304,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func target(window: CGRect, banner: CGRect) -> CGPoint? {
     guard let home = screen(for: window), let primaryTop = NSScreen.screens.first?.frame.maxY
     else { return nil }
-    let dest = (position.row == 2 ? dockScreen : nil) ?? home
+    let preferred: NSScreen? =
+      switch position {
+      case .belowNotch: notchScreen
+      case _ where position.row == 2: dockScreen
+      default: nil
+      }
+    let dest = preferred ?? home
     let v = dest.visibleFrame
     let homeV = home.visibleFrame
 
@@ -315,6 +328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
     let bannerY: CGFloat =
       switch position.row {
+      case 0 where position == .belowNotch: axTop + K.notchGap
       case 0: axTop + topGap
       case 1: (axTop + axBottom) / 2 - banner.height / 2
       default: axBottom - K.dockGap - banner.height
@@ -370,6 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     header.isEnabled = false
     menu.addItem(header)
     for pos in Position.allCases {
+      if pos == .belowNotch { menu.addItem(.separator()) }
       let item = NSMenuItem(title: pos.label, action: #selector(pick(_:)), keyEquivalent: "")
       item.target = self
       item.representedObject = pos.rawValue
