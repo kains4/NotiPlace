@@ -69,3 +69,5 @@ defaults write local.kains4.NotiPlace debug -bool true
 ## 라이선스
 
 GPL-3.0 (원본을 따름)
+
+PingPlace(GPL-3.0)를 바탕으로 고쳐 만듦
