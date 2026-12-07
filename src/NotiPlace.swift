@@ -104,6 +104,173 @@ private func axCallback(
   Unmanaged<AppDelegate>.fromOpaque(refcon).takeUnretainedValue().onChange()
 }
 
+final class PositionPickerView: NSView {
+  var selected: Position = .bottomMiddle { didSet { needsDisplay = true } }
+  var rectFor: (Position) -> CGRect? = { _ in nil }
+  var onPick: (Position) -> Void = { _ in }
+  var onHover: (Position?) -> Void = { _ in }
+
+  private var hovered: Position? {
+    didSet {
+      guard hovered != oldValue else { return }
+      needsDisplay = true
+      onHover(hovered)
+    }
+  }
+  private let width: CGFloat = 300
+  private let pad: CGFloat = 14
+  private let captionHeight: CGFloat = 22
+  private let screenGap: CGFloat = 18
+  private let screenFill = NSColor(name: nil) { a in
+    a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+      ? NSColor(white: 0.17, alpha: 1) : NSColor(white: 0.96, alpha: 1)
+  }
+
+  override var isFlipped: Bool { false }
+
+  func refresh() {
+    let union = NSScreen.screens.reduce(CGRect.null) { $0.union($1.frame) }
+    let inner = width - pad * 2
+    let scale = min(inner / union.width, 240 / union.height)
+    setFrameSize(NSSize(width: width, height: union.height * scale + pad * 2 + captionHeight))
+    needsDisplay = true
+  }
+
+  private func mapper() -> (CGRect) -> CGRect {
+    let union = NSScreen.screens.reduce(CGRect.null) { $0.union($1.frame) }
+    let inner = width - pad * 2
+    let scale = min(inner / union.width, 240 / union.height)
+    let offsetX = pad + (inner - union.width * scale) / 2
+    let offsetY = pad + captionHeight
+    let raw = { (r: CGRect) in
+      CGRect(
+        x: offsetX + (r.minX - union.minX) * scale, y: offsetY + (r.minY - union.minY) * scale,
+        width: r.width * scale, height: r.height * scale)
+    }
+    let gap = screenGap
+    return { r in
+      let c = CGPoint(x: r.midX, y: r.midY)
+      guard
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(c) })
+          ?? NSScreen.screens.min(by: {
+            hypot($0.frame.midX - c.x, $0.frame.midY - c.y)
+              < hypot($1.frame.midX - c.x, $1.frame.midY - c.y)
+          })
+      else { return raw(r) }
+      let s = screen.frame
+      let d = raw(s).insetBy(dx: gap / 2, dy: gap / 2)
+      let kx = d.width / s.width
+      let ky = d.height / s.height
+      return CGRect(
+        x: d.minX + (r.minX - s.minX) * kx, y: d.minY + (r.minY - s.minY) * ky,
+        width: r.width * kx, height: r.height * ky)
+    }
+  }
+
+  private func spots() -> [(Position, CGRect)] {
+    let map = mapper()
+    return Position.allCases.compactMap { pos in
+      rectFor(pos).map { r in
+        var m = map(r)
+        if m.height < 7 { m = m.insetBy(dx: 0, dy: (m.height - 7) / 2) }
+        let c = CGPoint(x: r.midX, y: r.midY)
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(c) }) {
+          let area = map(screen.frame).insetBy(dx: 7, dy: 7)
+          m.origin.x = min(max(m.minX, area.minX), area.maxX - m.width)
+          m.origin.y = min(max(m.minY, area.minY), area.maxY - m.height)
+        }
+        return (pos, m)
+      }
+    }
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    let map = mapper()
+    for screen in NSScreen.screens {
+      let f = map(screen.frame)
+      let body = NSBezierPath(roundedRect: f, xRadius: 6, yRadius: 6)
+      screenFill.setFill()
+      body.fill()
+      NSColor.labelColor.withAlphaComponent(0.4).setStroke()
+      body.lineWidth = 1.5
+      body.stroke()
+
+      let v = screen.visibleFrame
+      let menuBar = map(CGRect(x: screen.frame.minX, y: v.maxY, width: screen.frame.width, height: screen.frame.maxY - v.maxY))
+      NSColor.labelColor.withAlphaComponent(0.18).setFill()
+      menuBar.fill()
+
+      if v.minY > screen.frame.minY {
+        let dockW = screen.frame.width * 0.5
+        let dock = map(CGRect(x: screen.frame.midX - dockW / 2, y: screen.frame.minY + 2, width: dockW, height: v.minY - screen.frame.minY - 4))
+        NSColor.labelColor.withAlphaComponent(0.25).setFill()
+        NSBezierPath(roundedRect: dock, xRadius: 2, yRadius: 2).fill()
+      }
+
+      if screen.safeAreaInsets.top > 0 {
+        let notchW = screen.frame.width * 0.11
+        let notch = map(CGRect(x: screen.frame.midX - notchW / 2, y: v.maxY, width: notchW, height: screen.frame.maxY - v.maxY))
+        NSColor.black.setFill()
+        NSBezierPath(roundedRect: notch, xRadius: 2, yRadius: 2).fill()
+      }
+
+      let name = screen.localizedName as NSString
+      let attrs: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 9), .foregroundColor: NSColor.secondaryLabelColor,
+      ]
+      let size = name.size(withAttributes: attrs)
+      name.draw(at: CGPoint(x: f.midX - size.width / 2, y: f.minY + f.height * 0.28), withAttributes: attrs)
+    }
+
+    for (pos, r) in spots() {
+      let path = NSBezierPath(roundedRect: r, xRadius: 2.5, yRadius: 2.5)
+      if pos == selected {
+        NSColor.controlAccentColor.setFill()
+      } else if pos == hovered {
+        NSColor.controlAccentColor.withAlphaComponent(0.55).setFill()
+      } else {
+        NSColor.labelColor.withAlphaComponent(0.45).setFill()
+      }
+      path.fill()
+    }
+
+    let shown = hovered ?? selected
+    let caption = (hovered == nil ? "선택됨: " : "") + shown.label
+    let attrs: [NSAttributedString.Key: Any] = [
+      .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.labelColor,
+    ]
+    let size = (caption as NSString).size(withAttributes: attrs)
+    (caption as NSString).draw(at: CGPoint(x: (bounds.width - size.width) / 2, y: pad - 4), withAttributes: attrs)
+  }
+
+  private func spot(at point: CGPoint) -> Position? {
+    spots().first { $0.1.insetBy(dx: -5, dy: -5).contains(point) }?.0
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    trackingAreas.forEach(removeTrackingArea)
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+        owner: self))
+  }
+
+  override func mouseMoved(with event: NSEvent) {
+    hovered = spot(at: convert(event.locationInWindow, from: nil))
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    hovered = nil
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    guard let pos = spot(at: convert(event.locationInWindow, from: nil)) else { return }
+    selected = pos
+    onPick(pos)
+  }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var observer: AXObserver?
   private var observerPID: pid_t = 0
@@ -111,6 +278,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var watchedWindows = Set<AXUIElement>()
   private var placements = [AXUIElement: Placement]()
   private var trustTimer: Timer?
+  private var preview: NSPanel?
+  private var pickerView: PositionPickerView?
+  private var lastBannerSize = CGSize(width: 344, height: 57)
+  private var lastTopGap: CGFloat = 16
 
   private var position: Position =
     UserDefaults.standard.string(forKey: K.positionKey).flatMap(Position.init(rawValue:))
@@ -301,42 +472,108 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     NSScreen.screens.first { $0.visibleFrame.minY > $0.frame.minY }
   }
 
+  private func bannerRect(for pos: Position, home: NSScreen, size: CGSize, topGap: CGFloat)
+    -> CGRect?
+  {
+    guard let primaryTop = NSScreen.screens.first?.frame.maxY else { return nil }
+    let preferred: NSScreen? =
+      switch pos {
+      case .belowNotch: notchScreen
+      case _ where pos.row == 2: dockScreen
+      default: nil
+      }
+    let v = (preferred ?? home).visibleFrame
+    let axTop = primaryTop - v.maxY
+    let axBottom = primaryTop - v.minY
+
+    let x: CGFloat =
+      switch pos.column {
+      case 0: v.minX + K.bannerRightPadding
+      case 1: v.midX - size.width / 2
+      default: v.maxX - size.width - K.bannerRightPadding
+      }
+    let y: CGFloat =
+      switch pos.row {
+      case 0 where pos == .belowNotch: axTop + K.notchGap
+      case 0: axTop + topGap
+      case 1: (axTop + axBottom) / 2 - size.height / 2
+      default: axBottom - K.dockGap - size.height
+      }
+    return CGRect(origin: CGPoint(x: x, y: y), size: size)
+  }
+
   private func target(window: CGRect, banner: CGRect) -> CGPoint? {
     guard let home = screen(for: window), let primaryTop = NSScreen.screens.first?.frame.maxY
     else { return nil }
-    let preferred: NSScreen? =
-      switch position {
-      case .belowNotch: notchScreen
-      case _ where position.row == 2: dockScreen
-      default: nil
-      }
-    let dest = preferred ?? home
-    let v = dest.visibleFrame
-    let homeV = home.visibleFrame
-
-    let axTop = primaryTop - v.maxY
-    let axBottom = primaryTop - v.minY
-    let sideGap = K.bannerRightPadding
-    let topGap = max(0, banner.minY - (primaryTop - homeV.maxY))
+    let topGap = max(0, banner.minY - (primaryTop - home.visibleFrame.maxY))
+    lastBannerSize = banner.size
+    lastTopGap = topGap
+    guard let rect = bannerRect(for: position, home: home, size: banner.size, topGap: topGap)
+    else { return nil }
     let restOffsetX = max(0, window.width - banner.width - K.bannerRightPadding)
+    return CGPoint(x: rect.minX - restOffsetX, y: rect.minY - (banner.minY - window.minY))
+  }
 
-    let bannerX: CGFloat =
-      switch position.column {
-      case 0: v.minX + sideGap
-      case 1: v.midX - banner.width / 2
-      default: v.maxX - banner.width - sideGap
-      }
-    let bannerY: CGFloat =
-      switch position.row {
-      case 0 where position == .belowNotch: axTop + K.notchGap
-      case 0: axTop + topGap
-      case 1: (axTop + axBottom) / 2 - banner.height / 2
-      default: axBottom - K.dockGap - banner.height
-      }
+  private func previewFrame(for pos: Position) -> CGRect? {
+    let home = ncWindows.first.flatMap { $0.frame() }.flatMap(screen(for:)) ?? NSScreen.screens.first
+    guard let home, let primaryTop = NSScreen.screens.first?.frame.maxY,
+      let ax = bannerRect(for: pos, home: home, size: lastBannerSize, topGap: lastTopGap)
+    else { return nil }
+    return CGRect(x: ax.minX, y: primaryTop - ax.maxY, width: ax.width, height: ax.height)
+  }
 
-    return CGPoint(
-      x: bannerX - restOffsetX,
-      y: bannerY - (banner.minY - window.minY))
+  private func showPreview(for pos: Position) {
+    guard let frame = previewFrame(for: pos) else { return }
+
+    let panel = preview ?? makePreviewPanel()
+    preview = panel
+    panel.setFrame(frame, display: true)
+    panel.orderFrontRegardless()
+  }
+
+  private func hidePreview() {
+    preview?.orderOut(nil)
+  }
+
+  private func makePreviewPanel() -> NSPanel {
+    let panel = NSPanel(
+      contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+      defer: false)
+    panel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = true
+    panel.ignoresMouseEvents = true
+    panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+
+    let blur = NSVisualEffectView()
+    blur.material = .hudWindow
+    blur.state = .active
+    blur.wantsLayer = true
+    blur.layer?.cornerRadius = 18
+    blur.layer?.masksToBounds = true
+    blur.layer?.borderWidth = 2
+    blur.layer?.borderColor = NSColor.controlAccentColor.cgColor
+
+    let icon = NSImageView(
+      image: NSImage(systemSymbolName: "bell.fill", accessibilityDescription: nil) ?? NSImage())
+    icon.contentTintColor = .controlAccentColor
+    let label = NSTextField(labelWithString: "여기에 알림이 떠요")
+    label.font = .systemFont(ofSize: 13, weight: .semibold)
+    let stack = NSStackView(views: [icon, label])
+    stack.spacing = 8
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    blur.addSubview(stack)
+    NSLayoutConstraint.activate([
+      stack.centerXAnchor.constraint(equalTo: blur.centerXAnchor),
+      stack.centerYAnchor.constraint(equalTo: blur.centerYAnchor),
+    ])
+    panel.contentView = blur
+    return panel
+  }
+
+  func menuDidClose(_ menu: NSMenu) {
+    hidePreview()
   }
 
   private func setupStatusItem() {
@@ -354,6 +591,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   func menuWillOpen(_ menu: NSMenu) {
     updateIcon()
+    pickerView?.selected = position
+    pickerView?.refresh()
     guard let status = menu.items.first else { return }
     if AXIsProcessTrusted() {
       status.title = "✅ 작동 중"
@@ -380,17 +619,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     menu.addItem(statusLine)
     menu.addItem(.separator())
-    let header = NSMenuItem(title: "알림 위치", action: nil, keyEquivalent: "")
+    let header = NSMenuItem(title: "알림 위치 (네모를 눌러 선택)", action: nil, keyEquivalent: "")
     header.isEnabled = false
     menu.addItem(header)
-    for pos in Position.allCases {
-      if pos == .belowNotch { menu.addItem(.separator()) }
-      let item = NSMenuItem(title: pos.label, action: #selector(pick(_:)), keyEquivalent: "")
-      item.target = self
-      item.representedObject = pos.rawValue
-      item.state = pos == position ? .on : .off
-      menu.addItem(item)
+    let picker = PositionPickerView()
+    picker.selected = position
+    picker.rectFor = { [weak self] pos in self?.previewFrame(for: pos) }
+    picker.onHover = { [weak self] pos in
+      if let pos { self?.showPreview(for: pos) } else { self?.hidePreview() }
     }
+    picker.onPick = { [weak self] pos in self?.select(pos) }
+    picker.refresh()
+    pickerView = picker
+    let pickerItem = NSMenuItem()
+    pickerItem.view = picker
+    menu.addItem(pickerItem)
     menu.addItem(.separator())
     let login = NSMenuItem(title: "로그인 시 자동 실행", action: #selector(toggleLogin(_:)), keyEquivalent: "")
     login.target = self
@@ -402,15 +645,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     return menu
   }
 
-  @objc private func pick(_ sender: NSMenuItem) {
-    guard let raw = sender.representedObject as? String, let pos = Position(rawValue: raw) else {
-      return
-    }
+  private func select(_ pos: Position) {
     position = pos
-    UserDefaults.standard.set(raw, forKey: K.positionKey)
-    for item in sender.menu?.items ?? [] where item.representedObject is String {
-      item.state = (item.representedObject as? String) == raw ? .on : .off
-    }
+    UserDefaults.standard.set(pos.rawValue, forKey: K.positionKey)
     moveAll()
   }
 
