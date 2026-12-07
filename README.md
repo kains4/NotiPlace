@@ -2,8 +2,6 @@
 
 macOS 알림 배너 위치를 바꾸는 메뉴 막대 앱. 기본값은 가운데 아래(독 바로 위).
 
-[PingPlace](https://github.com/NotWadeGrimridge/PingPlace) (GPL-3.0)의 위치 이동 로직만 남기고 다시 만들었다. 후원·외부 링크 없음, 네트워크 사용 없음.
-
 ## 기능
 
 <img src="docs/picker.png" width="300" alt="메뉴의 위치 선택 그림: 위 외장 모니터, 아래 맥북 화면(노치·독 포함), 파란 네모가 선택된 위치">
